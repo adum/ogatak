@@ -1124,12 +1124,21 @@ let board_drawer_prototype = {
 		}
 
 		let board = node.get_board();
+		let is_problem = node.is_problem();
 
 		for (let n = 0; n < node.children.length; n++) {
+
+			// In a problem (goproblems-style) a move on a correct line gets a green marker, whoever plays it.
+
+			let is_right = is_problem && node.children[n].leads_to_right();
 
 			for (let key of ["B", "W"]) {
 
 				let draw_colour = (key === "B") ? "#00000080" : "#ffffffa0";
+
+				if (is_right) {
+					draw_colour = "#00aa00ff";
+				}
 
 				let moves_played = node.children[n].all_values(key);
 
@@ -1143,7 +1152,7 @@ let board_drawer_prototype = {
 						if (x >= 0 && x < board.width && y >= 0 && y < board.height) {
 
 							if (this.needed_marks[x][y]) {
-								if (!this.needed_marks[x][y].next_mark_colour) {
+								if (!this.needed_marks[x][y].next_mark_colour || is_right) {
 									this.needed_marks[x][y].next_mark_colour = draw_colour;
 								} else {
 									// We already have this mark due to some sibling, do nothing.

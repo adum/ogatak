@@ -44,6 +44,7 @@ class Node {
 			this.depth = 0;
 			this.filepath = "";						// Gets adjusted from outside
 			this.save_ok = false;					// Gets adjusted from outside
+			this.__known_no_right = false;			// See is_problem()
 
 		} else {
 
@@ -72,6 +73,9 @@ class Node {
 
 	set(key, value) {
 		this.props[key] = [stringify(value)];
+		if (key === "C" && this.__root) {
+			this.__root.__known_no_right = false;	// See is_problem()
+		}
 	}
 
 	add_value(key, value) {
@@ -79,6 +83,9 @@ class Node {
 			this.props[key] = [stringify(value)];
 		} else {
 			this.props[key].push(stringify(value));
+		}
+		if (key === "C" && this.__root) {
+			this.__root.__known_no_right = false;	// See is_problem()
 		}
 	}
 
@@ -839,6 +846,54 @@ class Node {
 
 	is_bare_root() {
 		return !this.parent && this.children.length === 0 && !this.has_key("AB") && !this.has_key("AW") && !this.has_key("B") && !this.has_key("W");
+	}
+
+	is_problem() {
+
+		// Returns true if this node's tree looks like a problem in the goproblems.com style, which is to say
+		// that some comment in it contains "RIGHT" - see leads_to_right().
+		//
+		// This gets asked on every board draw, and the answer for a normal game record (false) needs a search
+		// of the whole tree, so that answer is remembered in the root. Only writing a comment can make it
+		// stale, hence the resets in set() and add_value(). The answer true isn't remembered (deleting things
+		// could make it stale) but that's the quick one to find anyway.
+
+		let root = this.get_root();
+
+		if (root.__known_no_right) {
+			return false;
+		}
+
+		if (root.leads_to_right()) {
+			return true;
+		}
+
+		root.__known_no_right = true;
+		return false;
+	}
+
+	leads_to_right() {
+
+		// Returns true if this node, or any node below it, has a comment containing "RIGHT" (case-sensitive).
+		// That's how goproblems.com marks the correct lines of a problem, so every node for which this is true
+		// is on a correct line. Note that if there's nothing to find, this visits every node below this one.
+
+		let stack = [this];
+
+		while (stack.length > 0) {
+
+			let node = stack.pop();
+
+			if (node.get("C").includes("RIGHT")) {
+				return true;
+			}
+
+			for (let child of node.children) {
+				stack.push(child);
+			}
+		}
+
+		return false;
 	}
 
 	fix_tree_depths() {
