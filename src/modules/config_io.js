@@ -99,6 +99,9 @@ exports.defaults = {
 	"tree_it_off_colour": "#aaaa44ff",
 	"tree_do_off_colour": "#4444aaff",
 
+	"tree_right_main_colour": "#66ff66ff",		// For the correct lines of a problem, see node.is_problem()
+	"tree_right_off_colour": "#44aa44ff",
+
 	"coordinates": false,
 	"black_pov": false,
 

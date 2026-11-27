@@ -872,11 +872,19 @@ class Node {
 		return false;
 	}
 
+	has_right_comment() {
+
+		// Returns true if this node's comment contains "RIGHT" (case-sensitive), which is how goproblems.com
+		// marks the end of a correct line of a problem.
+
+		return this.get("C").includes("RIGHT");
+	}
+
 	leads_to_right() {
 
-		// Returns true if this node, or any node below it, has a comment containing "RIGHT" (case-sensitive).
-		// That's how goproblems.com marks the correct lines of a problem, so every node for which this is true
-		// is on a correct line. Note that if there's nothing to find, this visits every node below this one.
+		// Returns true if this node, or any node below it, has a RIGHT comment, which is to say this node is
+		// on a correct line of a problem. Note that if there's nothing to find, this visits every node below
+		// this one.
 
 		let stack = [this];
 
@@ -884,7 +892,7 @@ class Node {
 
 			let node = stack.pop();
 
-			if (node.get("C").includes("RIGHT")) {
+			if (node.has_right_comment()) {
 				return true;
 			}
 
@@ -894,6 +902,32 @@ class Node {
 		}
 
 		return false;
+	}
+
+	nodes_leading_to_right() {
+
+		// Returns a Set of every node in this node's tree for which leads_to_right() is true, for callers
+		// which want to know about the whole tree at once.
+
+		let ret = new Set();
+		let stack = [this.get_root()];
+
+		while (stack.length > 0) {
+
+			let node = stack.pop();
+
+			if (node.has_right_comment()) {
+				for (let anc = node; anc && !ret.has(anc); anc = anc.parent) {		// Any node already present has all its ancestors present.
+					ret.add(anc);
+				}
+			}
+
+			for (let child of node.children) {
+				stack.push(child);
+			}
+		}
+
+		return ret;
 	}
 
 	fix_tree_depths() {

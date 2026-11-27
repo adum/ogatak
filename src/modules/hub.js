@@ -1055,10 +1055,14 @@ let hub_main_props = {
 
 	commit_comment: function() {
 		let s = comment_drawer.textarea.value.trim();
+		let was_right = this.node.has_right_comment();
 		if (s) {
 			this.node.set("C", s);
 		} else {
 			this.node.delete_key("C");
+		}
+		if (this.node.has_right_comment() !== was_right) {		// The tree shows which lines lead to such comments.
+			tree_drawer.weak_draw = true;
 		}
 	},
 

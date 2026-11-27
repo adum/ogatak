@@ -22,6 +22,7 @@ function init() {
 		clickers: [],
 		must_draw: false,				// Set from outside if the tree changes.
 		weak_draw: false,				// Like must_draw, but doesn't close the fullbox.
+		right_nodes: null,				// When the tree drawn is a problem, the Set of its nodes that are on correct lines.
 
 		last_draw_cost: 0,				// Various things for debugging.
 		call_count: 0,					// Although this is actually used by real logic now.
@@ -90,6 +91,8 @@ let tree_drawer_prototype = {
 		if (provisional_root_gx > config.tree_spacing / 2) final_adjust_x = config.tree_spacing - provisional_root_gx;
 		// if (provisional_root_gy > config.tree_spacing / 2) final_adjust_y = config.tree_spacing - provisional_root_gy;
 
+		this.right_nodes = root.is_problem() ? root.nodes_leading_to_right() : null;
+
 		this.__draw(										// Makes all nodes have .gx and .gy
 			root,
 			central_node,
@@ -149,6 +152,16 @@ let tree_drawer_prototype = {
 
 				this.clickers.push({x: node.gx, y: node.gy, node: node});
 
+				// The colour of the node's outline and of the line to its parent. In a problem, the correct lines are green.
+
+				let line_colour;
+
+				if (this.right_nodes && this.right_nodes.has(node)) {
+					line_colour = node.draw_as_blessed_line ? config.tree_right_main_colour : config.tree_right_off_colour;
+				} else {
+					line_colour = node.draw_as_blessed_line ? config.tree_main_colour : config.tree_off_colour;
+				}
+
 				if (node.has_key("B") || node.has_key("W")) {
 					ctx.beginPath();
 					ctx.arc(node.gx, node.gy, (config.tree_spacing / 4), 0, 2 * Math.PI);
@@ -174,16 +187,16 @@ let tree_drawer_prototype = {
 					ctx.fillStyle = node.draw_as_blessed_line ? config.tree_do_main_colour : config.tree_do_off_colour;
 					ctx.fill();
 				} else if (node.has_key("C")) {
-					ctx.fillStyle = node.draw_as_blessed_line ? config.tree_main_colour : config.tree_off_colour;
+					ctx.fillStyle = line_colour;
 					ctx.fill();
 				}
 
-				ctx.strokeStyle = node.draw_as_blessed_line ? config.tree_main_colour : config.tree_off_colour;
+				ctx.strokeStyle = line_colour;
 				ctx.lineWidth = 2;
 				ctx.stroke();
 
 				if (node.parent) {
-					ctx.strokeStyle = node.draw_as_blessed_line ? config.tree_main_colour : config.tree_off_colour;
+					ctx.strokeStyle = line_colour;
 					ctx.lineWidth = 2;
 					if (gsib) {
 						if (node.draw_as_blessed_line) {
@@ -222,6 +235,9 @@ let tree_drawer_prototype = {
 				for (let child of node.children) {
 					this.__draw(child, central_node, central_node_gx, central_node_gy);
 				}
+				if (this.right_nodes) {
+					this.__draw_right_fork(node);
+				}
 				break;
 			} else if (node.children.length === 1) {
 				node = node.children[0];
@@ -230,6 +246,65 @@ let tree_drawer_prototype = {
 				break;
 			}
 		}
+	},
+
+	__draw_right_fork: function(node) {
+
+		// For a fork in a problem, called once its children have been drawn...
+		//
+		// The lines joining a fork to its children are partly shared: any point on the horizontal line is on the
+		// way to every child at or beyond it, and the short line down from the fork is on the way to them all.
+		// So where a child that's on a correct line is among those, that part needs to be green, which the draw
+		// of each child (above) doesn't achieve - it only knows about the child, and later siblings draw over it.
+
+		let rightmost = -1;				// Index of the last child that's on a correct line.
+		let blessed = -1;				// Index of the child that's on the blessed line, if the fork is.
+
+		for (let n = 0; n < node.children.length; n++) {
+			if (this.right_nodes.has(node.children[n])) {
+				rightmost = n;
+			}
+			if (node.children[n].draw_as_blessed_line) {
+				blessed = n;
+			}
+		}
+
+		if (rightmost === -1) {
+			return;
+		}
+
+		let ctx = this.ctx;
+		let liney = node.children[0].gy - config.tree_spacing / 2;
+
+		ctx.lineWidth = 2;
+
+		// The horizontal line as far as that child, of which only the part leading to the blessed child is bright...
+
+		let bright_end = Math.max(0, Math.min(blessed, rightmost));
+
+		if (bright_end > 0) {
+			ctx.strokeStyle = config.tree_right_main_colour;
+			ctx.beginPath();
+			ctx.moveTo(node.gx, liney);
+			ctx.lineTo(node.children[bright_end].gx, liney);
+			ctx.stroke();
+		}
+
+		if (rightmost > bright_end) {
+			ctx.strokeStyle = config.tree_right_off_colour;
+			ctx.beginPath();
+			ctx.moveTo(node.children[bright_end].gx, liney);
+			ctx.lineTo(node.children[rightmost].gx, liney);
+			ctx.stroke();
+		}
+
+		// The short line down from the fork...
+
+		ctx.strokeStyle = node.draw_as_blessed_line ? config.tree_right_main_colour : config.tree_right_off_colour;
+		ctx.beginPath();
+		ctx.moveTo(node.gx, node.gy + config.tree_spacing / 4);
+		ctx.lineTo(node.gx, liney + 1);
+		ctx.stroke();
 	},
 
 	node_from_click: function(hub_node, event) {
