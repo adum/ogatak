@@ -34,6 +34,7 @@ class Node {
 		this.children = [];
 		this.props = Object.create(null);			// key --> list of values (strings only)
 		this.analysis = null;
+		this.__human_policies = null;				// Map of human SL profile --> policy array, see human_policy()
 		this.__board = null;
 		this.__blessed_child_id = null;				// Usually don't inspect this directly, rather call get_blessed_child()
 
@@ -68,6 +69,7 @@ class Node {
 			if (this.parent && this.parent.__blessed_child_id === old_id) {
 				this.parent.__blessed_child_id = this.id;
 			}
+			this.__human_policies = null;			// The id changes when the position does (or its analysis is to be forgotten).
 		}
 	}
 
@@ -981,8 +983,30 @@ class Node {
 
 	forget_analysis() {
 		this.analysis = null;
+		this.__human_policies = null;
 		this.delete_key("SBKV");
 		this.delete_key("OGSC");
+	}
+
+	human_policy(profile) {
+
+		// Returns what KataGo's human SL network gave as its policy here, when imitating the profile (see
+		// human_profiles.js), or null if we haven't been told. The format is the same as analysis.policy,
+		// i.e. an array with an item for each point, by rows from the top left, then one for passing.
+		// Illegal moves are -1.
+
+		if (!this.__human_policies || !Array.isArray(this.__human_policies[profile])) {
+			return null;
+		}
+
+		return this.__human_policies[profile];
+	}
+
+	receive_human_policy(profile, policy) {
+		if (!this.__human_policies) {
+			this.__human_policies = Object.create(null);
+		}
+		this.__human_policies[profile] = policy;
 	}
 
 	move_count() {

@@ -26,6 +26,12 @@
 * In Ogatak, select the menu item `Setup` `-->` `Locate KataGo...` (and locate katago.exe)
 * In Ogatak, select the menu item `Setup` `-->` `Choose network...` (and locate the weights file) 
 
+## Human-style policy (optional)
+
+* KataGo 1.15 and later can be given a second "human" network, `b18c384nbt-humanv0.bin.gz` (available on KataGo's [v1.15.0 release page](https://github.com/lightvector/KataGo/releases/tag/v1.15.0)), which predicts the moves of human players from 20k to pro.
+* In Ogatak, select the menu item `Setup` `-->` `Choose human network...` (and locate that file).
+* Then hold `Alt` to see how likely such players are to play each move in the current position. While it's held, the mouse wheel changes their rank.
+
 ## Performance tips
 
 * The setting to request per-move ownership info from KataGo (see `Analysis` menu) is rather demanding and you should turn it off if you experience any lag.

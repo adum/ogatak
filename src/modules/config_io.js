@@ -10,6 +10,7 @@ const {fix_html_colour} = require("./html_colours");
 const translations = require("./translations");
 const {get_href_query_val} = require("./utils");
 const colour_choices = require("./colour_choices");
+const human_profiles = require("./human_profiles");
 
 exports.filename = "config.json";
 
@@ -43,6 +44,9 @@ exports.defaults = {
 	"engine": "",
 	"engineconfig": "",
 	"weights": "",
+
+	"human_weights": "",						// Optional: KataGo's human SL network, e.g. b18c384nbt-humanv0.bin.gz
+	"human_profile": human_profiles.default_profile,		// Who that network imitates when we show its policy, see human_profiles.js
 
 	"editing": "",								// Reset at launch.
 	"avoid_set": {},							// Reset at launch.
@@ -288,6 +292,12 @@ function apply_fixes() {
 
 	if (typeof config.graph_type !== "number") {						// It was some other string? (Check *after* the above)
 		config.graph_type = exports.defaults.graph_type;
+	}
+
+	// Someone might edit the human profile to something we don't offer...
+
+	if (!human_profiles.is_valid(config.human_profile)) {
+		config.human_profile = exports.defaults.human_profile;
 	}
 
 	// Someone might edit the move numbers count to something invalid...

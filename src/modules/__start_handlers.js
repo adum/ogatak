@@ -55,8 +55,43 @@ window.addEventListener("wheel", (event) => {
 		}
 	}
 
+	// While the human policy is being shown (see below) the wheel instead changes whose policy it is...
+
+	if (hub.human_view) {
+		if (event.altKey) {
+			hub.step_human_profile(event.deltaY < 0 ? 1 : -1);
+			return;
+		}
+		hub.set_human_view(false);											// We somehow missed Alt being released.
+	}
+
 	if (event.deltaY < 0) hub.input_up_down(-1);
 	if (event.deltaY > 0) hub.input_up_down(1);
+});
+
+// Holding Alt should show the human policy, if KataGo has been given a human network (otherwise we leave Alt alone)...
+// We also leave it alone if the user is typing somewhere, where Alt can be used to enter characters.
+
+window.addEventListener("keydown", (event) => {
+	if (event.key !== "Alt" || !hub.human_available()) {
+		return;
+	}
+	if (document.activeElement && ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName)) {
+		return;
+	}
+	event.preventDefault();													// Else the menu bar takes the focus when Alt is released.
+	hub.set_human_view(true);
+});
+
+window.addEventListener("keyup", (event) => {
+	if (event.key === "Alt" && hub.human_view) {
+		event.preventDefault();
+		hub.set_human_view(false);
+	}
+});
+
+window.addEventListener("blur", (event) => {								// e.g. after Alt-Tab, we never see Alt being released.
+	hub.set_human_view(false);
 });
 
 // Clicking a tab should switch tabs...

@@ -144,6 +144,48 @@ function new_query(query_node, eng_version = null, maxvisits = null, avoid_list 
 }
 
 
+// ------------------------------------------------------------------------------------------------
+// Queries for the policy of KataGo's human SL network (only possible if KataGo was given a human model).
+//
+// This is a query of its own, rather than a setting added to the normal one, because:
+//
+// - The human network's predictions depend a lot on the last few moves, so it needs ignorePreRootHistory
+//   to be false, which we don't want for our normal analysis.
+// - The profile (see human_profiles.js) can then change without the normal search being restarted.
+//
+// All we want from it is the humanPolicy array, which needs no search, hence the single visit. The id
+// tells us the node and the profile when the result comes back.
+
+const human_query_prefix = "human!";
+
+function new_human_query(query_node, eng_version, profile) {
+
+	let o = new_query(query_node, eng_version, fast_maxvisits);
+
+	o.id = `${human_query_prefix}${query_node.id}:${profile}:${next_query_id++}`;
+	o.maxVisits = 1;
+	o.includeOwnership = false;
+	o.includeMovesOwnership = false;
+
+	o.overrideSettings.humanSLProfile = profile;
+	o.overrideSettings.ignorePreRootHistory = false;
+
+	return o;
+}
+
+function is_human_query_id(s) {
+	return typeof s === "string" && s.startsWith(human_query_prefix);
+}
+
+function parse_human_query_id(s) {					// "human!node_123:rank_5k:456" --> {node_id: "node_123", profile: "rank_5k"}
+	let parts = is_human_query_id(s) ? s.slice(human_query_prefix.length).split(":") : [];
+	return {
+		node_id: parts[0] || "",
+		profile: parts[1] || "",
+	};
+}
+
+
 function compare_queries(a, b) {
 
 	if (node_id_from_search_id(a.id) !== node_id_from_search_id(b.id)) {
@@ -175,4 +217,5 @@ function compare_moves_arrays(arr1, arr2) {			// Arrays of format [["B", "K10"],
 }
 
 
-module.exports = {default_maxvisits, fast_maxvisits, new_query, compare_queries, compare_moves_arrays};
+module.exports = {default_maxvisits, fast_maxvisits, new_query, compare_queries, compare_moves_arrays,
+	new_human_query, is_human_query_id, parse_human_query_id};

@@ -667,6 +667,27 @@ function menu_build() {
 					type: "separator",
 				},
 				{
+					label: translate("MENU_CHOOSE_HUMAN_WEIGHTS"),
+					click: () => {
+						electron.dialog.showOpenDialog(win, {defaultPath: config.weights_folder})
+						.then(o => {
+							if (Array.isArray(o.filePaths) && o.filePaths.length > 0) {
+								win.webContents.send("set", {human_weights: o.filePaths[0]});
+								two_process_set("weights_folder", path.dirname(o.filePaths[0]));
+							}
+						});
+					},
+				},
+				{
+					label: translate("MENU_CLEAR_HUMAN_WEIGHTS"),
+					click: () => {
+						win.webContents.send("set", {human_weights: ""});
+					},
+				},
+				{
+					type: "separator",
+				},
+				{
 					label: translate("MENU_CLEAR_CACHE"),
 					click: () => {
 						win.webContents.send("call", "clear_cache");

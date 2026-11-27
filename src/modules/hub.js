@@ -17,9 +17,10 @@ const new_load_results = require("./loader_results");
 const make_perf_report = require("./performance");
 const root_fixes = require("./root_fixes");
 const {save_sgf, save_sgf_multi, tree_string} = require("./save_sgf");
-const {fast_maxvisits, new_query} = require("./query");
+const {fast_maxvisits, new_query, parse_human_query_id} = require("./query");
 
 const config_io = require("./config_io");
+const human_profiles = require("./human_profiles");
 
 const {translate} = require("./translate");
 const {node_id_from_search_id, valid_analysis_object, compare_versions, xy_to_s} = require("./utils");
@@ -40,7 +41,7 @@ function init() {
 		eng.setup_with_command(config.gtp_filepath, config.gtp_argslist);
 	} else {
 		eng = new_engine();
-		eng.setup(config.engine, config.engineconfig, config.weights);
+		eng.setup(config.engine, config.engineconfig, config.weights, config.human_weights);
 	}
 
 	return Object.assign(Object.create(hub_prototype), {
@@ -48,6 +49,7 @@ function init() {
 		node: null,
 		engine: eng,
 		play_mode: NORMAL,			// Don't set this directly, call set_play_mode() - to inform main.js
+		human_view: false,			// Don't set this directly, call set_human_view()
 		autoscroll_fn_id: null,
 		pending_up_down: 0,
 		dropped_inputs: 0,
@@ -62,6 +64,15 @@ let hub_main_props = {
 	// Draw........................................................................................
 
 	draw: function() {
+
+		if (this.human_view) {
+			if (this.human_available()) {
+				this.request_human_policy_if_needed();
+				board_drawer.draw_human_policy(this.node);
+				return;
+			}
+			this.human_view = false;				// The engine must have gone away.
+		}
 
 		let s = this.mouse_point();
 		let did_draw_pv = false;
@@ -978,9 +989,61 @@ let hub_main_props = {
 		if (config.gtp_filepath) {
 			this.engine.setup_with_command(config.gtp_filepath, config.gtp_argslist);
 		} else {
-			this.engine.setup(config.engine, config.engineconfig, config.weights);		// Won't do anything unless all 3 are valid.
+			this.engine.setup(config.engine, config.engineconfig, config.weights, config.human_weights);		// Won't do anything unless the first 3 are valid.
 		}
 		this.draw();
+	},
+
+	// Human policy................................................................................
+	//
+	// If KataGo was given a human SL network (which is optional, see the Setup menu) then while Alt is
+	// held the board shows that network's policy for the current position and nothing else, i.e. how
+	// likely a human is to play at each point. Meanwhile the mouse wheel changes which humans it is
+	// imitating, from 20k up to pro - that's config.human_profile, see human_profiles.js.
+	//
+	// The policy comes from a small query of its own (see query.js) and is kept in the node.
+
+	human_available: function() {
+		return Boolean(!this.engine.is_gtp && this.engine.exe && this.engine.human_weights);
+	},
+
+	set_human_view: function(val) {
+		val = Boolean(val) && this.human_available();
+		if (this.human_view === val) {
+			return;
+		}
+		this.human_view = val;
+		this.draw();
+	},
+
+	request_human_policy_if_needed: function() {
+		if (this.human_available() && !this.node.human_policy(config.human_profile)) {
+			this.engine.request_human_policy(this.node, config.human_profile);
+		}
+	},
+
+	receive_human_policy: function(o) {
+
+		// The result of a query made by engine.request_human_policy()
+
+		let {node_id, profile} = parse_human_query_id(o.id);
+
+		if (node_id !== this.node.id || !Array.isArray(o.humanPolicy)) {		// We don't care unless it's for the current node.
+			return;
+		}
+
+		this.node.receive_human_policy(profile, o.humanPolicy);
+
+		if (this.human_view) {
+			this.draw();
+		}
+	},
+
+	step_human_profile: function(n) {				// Positive n means stronger players.
+		let profile = human_profiles.step(config.human_profile, n);
+		if (profile !== config.human_profile) {
+			this.set("human_profile", profile);
+		}
 	},
 
 	// Fullbox and similar.........................................................................
@@ -1338,6 +1401,10 @@ let hub_main_props = {
 
 		this.mouseover_time = performance.now();
 
+		if (this.human_view) {											// Nothing gets drawn for the mouse while the human policy is shown.
+			return;
+		}
+
 		if (config.mouseover_delay <= 0) {
 
 			// No delay set, so instantly draw the PV if possible.
@@ -1366,7 +1433,7 @@ let hub_main_props = {
 			if (s) {
 				this.pending_mouseover_fn_id = setTimeout(() => {
 					this.pending_mouseover_fn_id = null;
-					if (this.mouse_point() === s && !board_drawer.pv) {
+					if (this.mouse_point() === s && !board_drawer.pv && !this.human_view) {
 						board_drawer.draw_pv(this.node, s);				// Might fail / refuse. We don't care.
 					}
 				}, config.mouseover_delay * 1000);

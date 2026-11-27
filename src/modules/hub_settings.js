@@ -128,12 +128,18 @@ module.exports = {
 			break;
 
 		case "weights":
+		case "human_weights":
 
 			if (config.gtp_filepath) {
 				alert("A GTP engine is set up in the config, so this setting will not be used.");
 			} else {
 				this.start_engine();							// Won't do anything unless all 3 settings are valid.
 			}
+			break;
+
+		case "human_profile":
+
+			this.draw();										// Which, if the human policy is being shown, also asks KataGo for it as needed.
 			break;
 
 		case "info_font_size":
@@ -309,7 +315,7 @@ module.exports = {
 			ipcRenderer.send(value ? "set_check_true" : "set_check_false", togglechecks[key]);
 		}
 
-		if (key === "engine" || key === "engineconfig" || key === "weights") {
+		if (key === "engine" || key === "engineconfig" || key === "weights" || key === "human_weights") {
 			this.fix_about_box();
 		}
 
@@ -353,6 +359,8 @@ module.exports = {
 		if (element) element.innerHTML = config.engineconfig || "(unset)";
 		element = document.getElementById("about_box_weights");
 		if (element) element.innerHTML = config.weights || "(unset)";
+		element = document.getElementById("about_box_human_weights");
+		if (element) element.innerHTML = config.human_weights || "(no human network)";
 	},
 
 	fix_colours_menu: function() {

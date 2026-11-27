@@ -17,6 +17,7 @@ const path = require("path");
 
 const board_font_chooser = require("./board_font_chooser");
 const gridlines = require("./gridlines");
+const human_profiles = require("./human_profiles");
 const {translate} = require("./translate");
 
 const {handicap_stones, moveinfo_filter, pad, new_2d_array, xy_to_s, float_to_hex_ff,
@@ -613,6 +614,25 @@ let board_drawer_prototype = {
 		return true;
 	},
 
+	draw_human_policy: function(node) {
+
+		// What the hub calls instead of the 2 methods above while the user holds Alt (if KataGo has a human SL
+		// network). We show that network's policy and nothing else that isn't part of the position itself.
+
+		this.clear_canvases();
+		this.draw_board(node.get_board());
+
+		this.plan_ko_marker(node);
+		this.plan_previous_markers(node);
+		this.plan_human_policy(node);
+
+		this.draw_canvas();
+		this.draw_human_info(node);
+		this.pv = null;
+
+		this.draw_count++;
+	},
+
 	// --------------------------------------------------------------------------------------------
 	// Not to be called directly from the hub, these are mid-level helpers...
 
@@ -687,6 +707,13 @@ let board_drawer_prototype = {
 
 				this.has_drawn_candidates = true;
 
+				break;
+
+			case "human":
+
+				this.wood(x, y);
+				this.fcircle(x, y, 1, o.fill);
+				this.text(x, y, o.text, "#000000ff");
 				break;
 
 			case "ko":
@@ -983,6 +1010,47 @@ let board_drawer_prototype = {
 			setTimeout(() => {					// Lame hack to fix bad values in config.json
 				hub.cycle_numbers();
 			}, 0);
+		}
+	},
+
+	plan_human_policy: function(node) {
+
+		// A circle for every move that the human SL network gives at least 0.5% to, with that percentage in it.
+		// The likeliest move has its own colour, and the rest fade out as they get less likely.
+
+		let policy = node.human_policy(config.human_profile);
+		let board = node.get_board();
+
+		if (!policy || policy.length !== (board.width * board.height) + 1) {		// The final item is for passing.
+			return;
+		}
+
+		let best = Math.max(...policy.slice(0, -1));
+
+		for (let x = 0; x < board.width; x++) {
+
+			for (let y = 0; y < board.height; y++) {
+
+				let prior = policy[x + (y * board.width)];							// Illegal moves are -1
+
+				if (prior < 0.005 || board.state[x][y]) {
+					continue;
+				}
+
+				let fill;
+
+				if (prior === best) {
+					fill = human_top_colour;
+				} else {
+					fill = human_off_colour.slice(0, 7) + float_to_hex_ff(colour_curve(prior / best));
+				}
+
+				this.needed_marks[x][y] = {
+					type: "human",
+					text: percent_string(prior),
+					fill: fill,
+				};
+			}
 		}
 	},
 
@@ -1346,6 +1414,48 @@ let board_drawer_prototype = {
 		this.infodiv.innerHTML = s1 + s2;
 	},
 
+	draw_human_info: function(node) {
+
+		// The info for draw_human_policy() - who is being imitated, and then the likeliest move and the chance of a pass.
+
+		this.infodiv_displaying_stats = true;		// Near enough. It's what makes the engine_failure_spinner() look for trouble.
+
+		let policy = node.human_policy(config.human_profile);
+		let board = node.get_board();
+
+		let s1 = `<span class="fullmsg"><span class="yellow">Human policy: </span>`;
+		s1 += `<span class="white">${human_profiles.label(config.human_profile)}</span>`;
+		s1 += `<span class="sand">   (mouse wheel changes rank)</span></span>`;
+
+		let s2 = `<span class="fullmsg">`;
+
+		if (!policy) {
+
+			s2 += `<span class="sand">Awaiting KataGo...</span>`;
+
+		} else {
+
+			let pass_prior = policy[policy.length - 1];
+			let best_index = 0;
+
+			for (let i = 1; i < policy.length - 1; i++) {
+				if (policy[i] > policy[best_index]) {
+					best_index = i;
+				}
+			}
+
+			let best_move = board.gtp(xy_to_s(best_index % board.width, Math.floor(best_index / board.width)));
+
+			s2 += `<span class="sand">Likeliest: </span>${pad(best_move, 4)} ${pad((policy[best_index] * 100).toFixed(1) + "%", 6)}`;
+			s2 += `<span class="sand">   Pass: </span>${(clamp(0, pass_prior, 1) * 100).toFixed(1)}%`;
+
+		}
+
+		s2 += `</span>`;
+
+		this.infodiv.innerHTML = s1 + s2;
+	},
+
 	draw_engine_problem: function() {
 		let s1 = `<span class="fullmsg">${hub.engine.problem_text()}</span>`;
 		let s2 = `<span class="fullmsg">${translate("GUI_RESOLVE_THIS")}</span>`;
@@ -1377,6 +1487,28 @@ let board_drawer_prototype = {
 };
 
 // ------------------------------------------------------------------------------------------------
+
+// Colours for the human policy, which should look unlike the normal candidate moves...
+
+const human_top_colour = "#ffa366ff";
+const human_off_colour = "#ffd24dff";
+
+function percent_string(prior) {				// e.g. 0.37 --> "37", 0.052 --> "5.2", 0.006 --> ".6", so at most 3 chars.
+
+	let val = clamp(0, prior * 100, 100);
+
+	if (val >= 9.95) {
+		return Math.round(val).toString();
+	}
+
+	let text = val.toFixed(1);
+
+	if (text.startsWith("0.") && text !== "0.0") {
+		text = text.slice(1);
+	}
+
+	return text;
+}
 
 function mark_colour_from_state(state, dflt) {
 	if (!dflt) throw new Error("mark_colour_from_state(): bad call");

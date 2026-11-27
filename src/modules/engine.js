@@ -13,11 +13,12 @@ const path = require("path");
 const readline = require("readline");
 const {ipcRenderer} = require("electron");
 
+const human_profiles = require("./human_profiles");
 const log = require("./log");
 const stringify = require("./stringify");
 const {translate} = require("./translate");
 const {parse_version, compare_versions} = require("./utils");
-const {new_query, compare_queries} = require("./query");
+const {new_query, compare_queries, new_human_query, is_human_query_id, parse_human_query_id} = require("./query");
 
 const bad_versions = [						// Versions of KataGo which are somehow broken.
 	[1, 9, 0],
@@ -42,6 +43,9 @@ class Engine {
 		this.filepath = "";
 		this.engineconfig = "";
 		this.weights = "";
+
+		this.human_weights = "";			// Optional human SL network. If set, KataGo was started with it.
+		this.human_pending = "";			// What request_human_policy() last asked for, if the answer is still awaited.
 
 		// Note that the following will not be null'd just because we receive {isDuringSearch: false}
 		// results, rather they will be left in place to indicate that the app still wants to ponder if
@@ -122,7 +126,31 @@ class Engine {
 		}
 	}
 
-	setup(filepath, engineconfig, weights) {
+	request_human_policy(node, profile) {
+
+		// Asks KataGo for the policy of its human SL network at the node, unless that's what we last asked for
+		// and the answer is still awaited. The result will go to hub.receive_human_policy().
+		//
+		// Unlike analyse() this has nothing to do with this.desired or this.running - the query is just sent, to
+		// run alongside any normal search. That relies on KataGo being free to look at a 2nd query, i.e. on its
+		// config having numAnalysisThreads of at least 2 (the normal value). Otherwise the answer won't come
+		// until the normal search ends.
+
+		if (!this.exe || !this.human_weights) {
+			return;
+		}
+
+		let wanted = `${node.id}:${profile}`;
+
+		if (this.human_pending === wanted) {
+			return;
+		}
+
+		this.human_pending = wanted;
+		this.__send(new_human_query(node, this.version, profile));
+	}
+
+	setup(filepath, engineconfig, weights, human_weights) {
 
 		if (this.exe || this.has_quit) {
 			throw new Error("setup(): engine object should not be reused");
@@ -132,14 +160,24 @@ class Engine {
 		this.engineconfig = fs.existsSync(engineconfig) ? engineconfig : "";
 		this.weights      = fs.existsSync(weights)      ? weights      : "";
 
+		this.human_weights = (human_weights && fs.existsSync(human_weights)) ? human_weights : "";		// Optional.
+
 		if (!this.filepath || !this.engineconfig || !this.weights) {
 			return;
 		}
 
+		let args = ["analysis", "-config", this.engineconfig, "-model", this.weights];
+
+		if (this.human_weights) {
+			args.push("-human-model", this.human_weights);			// Needs KataGo 1.15.0 or later, older versions will quit.
+		}
+
+		args.push("-quit-without-waiting");
+
 		try {
 			this.exe = child_process.spawn(
 				this.filepath,
-				["analysis", "-config", this.engineconfig, "-model", this.weights, "-quit-without-waiting"],
+				args,
 				{cwd: path.dirname(this.filepath)}
 			);
 		} catch (err) {
@@ -188,6 +226,22 @@ class Engine {
 		this.__send({id: "query_version", action: "query_version"});
 		this.__send({id: "test_bs29", rules: "Chinese", boardXSize: 29, boardYSize: 29, maxVisits: 1, moves: []});
 
+		if (this.human_weights) {
+
+			// KataGo's first use of the human network can take several seconds, so get that over with now,
+			// rather than when the user first asks to see its policy. The result is of no interest.
+
+			this.__send({
+				id: "human_warmup",
+				rules: "Chinese",
+				boardXSize: 19,
+				boardYSize: 19,
+				maxVisits: 1,
+				moves: [],
+				overrideSettings: {humanSLProfile: human_profiles.default_profile},
+			});
+		}
+
 		this.scanner.on("line", (line) => {
 			if (this.has_quit) {
 				return;
@@ -220,6 +274,16 @@ class Engine {
 			}
 			if (o.warning) {
 				console.log("Engine warning: " + o.warning);
+			}
+			if (is_human_query_id(o.id)) {											// See request_human_policy() - these aren't part of the business below.
+				if (!o.warning && !o.error) {										// After an error, we leave human_pending alone so as not to ask (and fail) again.
+					let {node_id, profile} = parse_human_query_id(o.id);
+					if (this.human_pending === `${node_id}:${profile}`) {			// It might not be, if we've asked for something else since.
+						this.human_pending = "";
+					}
+					hub.receive_human_policy(o);
+				}
+				return;
 			}
 			if (o.action === "query_version") {
 				this.version = parse_version(o.version);
@@ -291,7 +355,7 @@ class Engine {
 		let redacted = {};
 
 		for (let [key, value] of Object.entries(o)) {
-			if (!["moveInfos", "ownership", "policy"].includes(key)) {
+			if (!["moveInfos", "ownership", "policy", "humanPolicy"].includes(key)) {
 				redacted[key] = value;								// Note this is a shallow copy, so we must not do anything destructive to it.
 			} else {
 				redacted[key] = ["redacted"];

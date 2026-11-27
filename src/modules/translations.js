@@ -42,6 +42,8 @@ translations[`English`] = {
 		MENU_LOCATE_KATAGO: `Locate KataGo...`,
 		MENU_LOCATE_KATAGO_ANALYSIS_CONFIG: `Locate KataGo analysis config...`,
 		MENU_CHOOSE_WEIGHTS: `Choose network...`,
+		MENU_CHOOSE_HUMAN_WEIGHTS: `Choose human network...`,		// KataGo's human SL model, which is optional. Holding Alt shows its policy.
+		MENU_CLEAR_HUMAN_WEIGHTS: `Clear human network`,
 		MENU_CLEAR_CACHE: `Clear cache`,
 		MENU_RESTART: `Restart`,
 		MENU_ENGINE_REPORT_RATE: `Engine report rate`,

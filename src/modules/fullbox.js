@@ -75,7 +75,8 @@ let fullbox_prototype = {
 			s += translate("ABOUT_FILE_LOCATIONS") + `\n\n`;
 			s += `    <span class="yellow" id="about_box_engine">${config.engine || "(unset)"}</span>\n`;
 			s += `    <span class="yellow" id="about_box_engineconfig">${config.engineconfig || "(unset)"}</span>\n`;
-			s += `    <span class="yellow" id="about_box_weights">${config.weights || "(unset)"}</span>\n\n`;
+			s += `    <span class="yellow" id="about_box_weights">${config.weights || "(unset)"}</span>\n`;
+			s += `    <span class="yellow" id="about_box_human_weights">${config.human_weights || "(no human network)"}</span>\n\n`;
 		}
 
 		s += translate("ABOUT_CONFIG_LOCATION") + `\n\n`;
