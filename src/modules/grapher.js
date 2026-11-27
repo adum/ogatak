@@ -2,6 +2,20 @@
 
 // The grapher is called frequently (at 5 Hz) and always does a full draw.
 // It is also sometimes called immediately when a change is made, in order to feel snappier.
+//
+// The graph runs down the screen beside the board, one step per move. Values are from Black's point of view and
+// increase to the right, so anything left of the midline means White is ahead, and anything right of it means
+// Black is. The major values (winrate or score, as the user chooses) are drawn as a solid area between the
+// midline and the values, which is white on White's side and black on Black's side. The minor values are just
+// a line on top of that.
+
+const white_guide_colour = "#ffffff2e";							// The faint lines showing the scale, and their labels.
+const black_guide_colour = "#00000030";
+const white_label_colour = "#ffffff90";
+const black_label_colour = "#00000090";
+const midline_colour = "#0000001a";
+
+const guessed_alpha = 0.4;										// For the parts of the area that are merely interpolated.
 
 function init() {
 
@@ -18,6 +32,9 @@ function init() {
 		draw_y_offset: 0,									// on the drawable sizes, then shifted by the offsets.
 		drawable_width: 0,
 		drawable_height: 0,
+
+		panel_width: 0,										// The background behind it all, which starts at 0,0 and is a
+		panel_height: 0,									// bit bigger than the drawable area. Also to be set later.
 
 		is_entirely_main_line: false,						// Cached so draw_position() knows what colour to use cheaply.
 
@@ -55,15 +72,19 @@ let grapher_prototype = {
 		this.draw_x_offset = 8;
 		this.drawable_width = Math.max(0, visible_width - (this.draw_x_offset * 2));
 
-		// Y stuff
+		// Y stuff: we draw from the board's top line to its bottom line. Note that if coordinates are
+		// shown, the board canvas has an extra square for them, below the board itself.
 
 		let square_size = board_drawer.square_size || 16;	// In case we somehow call this before the first board draw, which should be impossible.
+		let board_height = Math.max(0, board_drawer.canvas.height - (config.coordinates ? square_size : 0));
+
 		this.draw_y_offset = Math.floor(square_size / 2);
-		if (config.coordinates) {
-			this.drawable_height = Math.max(0, board_drawer.canvas.height - Math.floor(square_size * 1.5));
-		} else {
-			this.drawable_height = Math.max(0, board_drawer.canvas.height - (this.draw_y_offset * 2));
-		}
+		this.drawable_height = Math.max(0, board_height - (this.draw_y_offset * 2));
+
+		// The panel is as wide as the visible part of the canvas, and as high as the board...
+
+		this.panel_width = visible_width;
+		this.panel_height = board_height;
 	},
 
 	draw_graph: function(node, is_auto_call) {
@@ -109,21 +130,145 @@ let grapher_prototype = {
 		}
 
 		// With everything we need present in the arrays, we can draw...
+		// The guide is a pair of lines either side of the midline, to show the scale: how far out (as a
+		// fraction of the drawable width), and what to call them.
 
-		let major_colour = this.is_entirely_main_line ? config.major_graph_colour : config.major_graph_var_colour;
+		let major = null;
+		let minor = null;
+		let guide = null;
+
+		if (config.graph_type === 1) {				// Winrate
+
+			major = winrates;
+			minor = scores;
+			guide = {offset: 0.25, white: "W 75%", black: "B 75%"};
+
+		} else if (config.graph_type === 2) {		// Score
+
+			major = scores;
+			minor = winrates;
+
+			let points = guide_points(abs_score_max);
+			guide = {offset: points / (abs_score_max * 2), white: `W+${points}`, black: `B+${points}`};
+		}
+
+		this.__draw_background();
+
+		if (major) {
+			this.__draw_area(node, major);
+		}
 
 		this.__draw_midline();
 
-		if (config.graph_type === 1) {				// Winrate
-			this.__draw_tracker(node, scores, config.minor_graph_linewidth, config.minor_graph_colour);
-			this.__draw_tracker(node, winrates, config.major_graph_linewidth, major_colour);
-		} else if (config.graph_type === 2) {		// Score
-			this.__draw_tracker(node, winrates, config.minor_graph_linewidth, config.minor_graph_colour);
-			this.__draw_tracker(node, scores, config.major_graph_linewidth, major_colour);
+		if (guide) {
+			this.__draw_guide(guide);
+		}
+
+		if (minor) {
+			this.__draw_tracker(node, minor, config.minor_graph_linewidth, config.graph_minor_colour);
 		}
 
 		this.draw_position(node, true);
 
+	},
+
+	__draw_background: function() {
+		this.ctx.fillStyle = config.graph_bg_colour;
+		this.ctx.fillRect(0, 0, this.panel_width, this.panel_height);
+	},
+
+	__draw_area: function(node, vals) {
+
+		// Assumes vals are normalised to 0..1 range
+		//
+		// Draws the area between the midline and the values, in White's colours left of the midline and in
+		// Black's colours right of it. Where there are values for consecutive positions, it's solid. Across
+		// any gap between known values, where all we can do is interpolate, it's faint with a dashed edge.
+
+		let ctx = this.ctx;
+
+		let graph_depth = node.get_root().graph_depth;
+		let mid = this.draw_x_offset + (this.drawable_width / 2);
+
+		// Make the 2 shapes..........................................................................
+
+		let known = new Path2D();
+		let guessed = new Path2D();
+
+		let prev = null;							// The last position with a value, as {n, gx, gy}
+		let in_run = false;							// Whether the known shape has a part still to be closed.
+
+		for (let n = 0; n < vals.length; n++) {
+
+			if (typeof vals[n] !== "number") {
+				continue;
+			}
+
+			let gx = this.draw_x_offset + (this.drawable_width * vals[n]);
+			let gy = this.draw_y_offset + (this.drawable_height * n / graph_depth);
+
+			if (prev) {
+
+				if (prev.n === n - 1) {
+
+					if (!in_run) {
+						known.moveTo(mid, prev.gy);
+						known.lineTo(prev.gx, prev.gy);
+						in_run = true;
+					}
+
+					known.lineTo(gx, gy);
+
+				} else {
+
+					if (in_run) {
+						known.lineTo(mid, prev.gy);
+						known.closePath();
+						in_run = false;
+					}
+
+					guessed.moveTo(mid, prev.gy);
+					guessed.lineTo(prev.gx, prev.gy);
+					guessed.lineTo(gx, gy);
+					guessed.lineTo(mid, gy);
+					guessed.closePath();
+				}
+			}
+
+			prev = {n, gx, gy};
+		}
+
+		if (in_run) {
+			known.lineTo(mid, prev.gy);
+			known.closePath();
+		}
+
+		// Draw each side of the midline in its own colours, by clipping to that side.................
+
+		let sides = [
+			{x: 0, width: mid, fill: config.graph_white_colour, edge: config.graph_white_edge_colour},
+			{x: mid, width: this.canvas.width - mid, fill: config.graph_black_colour, edge: config.graph_black_edge_colour},
+		];
+
+		for (let side of sides) {
+
+			ctx.save();
+
+			ctx.beginPath();
+			ctx.rect(side.x, 0, side.width, this.canvas.height);
+			ctx.clip();
+
+			ctx.fillStyle = side.fill;
+
+			ctx.globalAlpha = guessed_alpha;
+			ctx.fill(guessed);
+			ctx.globalAlpha = 1;
+			ctx.fill(known);
+
+			this.__draw_tracker(node, vals, config.major_graph_linewidth, side.edge);		// The edge of the area.
+
+			ctx.restore();
+		}
 	},
 
 	__draw_tracker: function(node, vals, linewidth, colour) {
@@ -136,6 +281,7 @@ let grapher_prototype = {
 
 		let ctx = this.ctx;
 		ctx.lineWidth = linewidth;
+		ctx.lineJoin = "round";
 		ctx.strokeStyle = colour;
 
 		let graph_depth = node.get_root().graph_depth;
@@ -216,20 +362,61 @@ let grapher_prototype = {
 
 		let ctx = this.ctx;
 
-		ctx.lineWidth = (config.minor_graph_linewidth > 0) ? config.minor_graph_linewidth : 1;
-		ctx.strokeStyle = config.midline_graph_colour;
+		ctx.lineWidth = guide_linewidth();
+		ctx.strokeStyle = midline_colour;
+
+		let x = crisp(this.draw_x_offset + (this.drawable_width / 2), ctx.lineWidth);
 
 		ctx.beginPath();
-		ctx.moveTo(
-			this.draw_x_offset + (this.drawable_width / 2),
-			this.draw_y_offset
-		);
-		ctx.lineTo(
-			this.draw_x_offset + (this.drawable_width / 2),
-			this.draw_y_offset + this.drawable_height
-		);
+		ctx.moveTo(x, this.draw_y_offset);
+		ctx.lineTo(x, this.draw_y_offset + this.drawable_height);
 		ctx.stroke();
 
+	},
+
+	__draw_guide: function(guide) {
+
+		// A faint line on each side of the midline, labelled above if there's room for that.
+		// See draw_graph() for what the guide object is.
+
+		let ctx = this.ctx;
+
+		let mid = this.draw_x_offset + (this.drawable_width / 2);
+		let dx = this.drawable_width * guide.offset;
+
+		let font_size = Math.max(10, Math.min(18, Math.round(config.info_font_size * 0.85)));
+
+		ctx.font = `bold ${font_size}px Arial`;
+		ctx.textAlign = "center";
+		ctx.textBaseline = "middle";
+
+		let half_label = Math.max(ctx.measureText(guide.white).width, ctx.measureText(guide.black).width) / 2;
+		let labels_fit = (half_label + 2 <= dx) && (half_label + 2 <= mid - dx);		// i.e. clear of the midline and the panel's edge.
+
+		let label_y = Math.max(this.draw_y_offset / 2, (font_size / 2) + 1);			// In the space above the drawable area.
+
+		let items = [
+			{x: mid - dx, text: guide.white, line_colour: white_guide_colour, text_colour: white_label_colour},
+			{x: mid + dx, text: guide.black, line_colour: black_guide_colour, text_colour: black_label_colour},
+		];
+
+		ctx.lineWidth = guide_linewidth();
+
+		for (let item of items) {
+
+			let x = crisp(item.x, ctx.lineWidth);
+
+			ctx.strokeStyle = item.line_colour;
+			ctx.beginPath();
+			ctx.moveTo(x, this.draw_y_offset);
+			ctx.lineTo(x, this.draw_y_offset + this.drawable_height);
+			ctx.stroke();
+
+			if (labels_fit) {
+				ctx.fillStyle = item.text_colour;
+				ctx.fillText(item.text, item.x, label_y);
+			}
+		}
 	},
 
 	draw_position: function(node, skip_blanking = false) {
@@ -246,43 +433,35 @@ let grapher_prototype = {
 
 		let graph_depth = node.get_root().graph_depth;
 
-		// Position marker...
+		let gy = crisp(this.draw_y_offset + (node.depth / graph_depth * this.drawable_height), config.major_graph_linewidth);
+
+		// Position marker, a line right across the panel...
 
 		ctx.lineWidth = config.major_graph_linewidth;
-		ctx.strokeStyle = this.is_entirely_main_line ? config.major_graph_colour : config.major_graph_var_colour;	// Cached so we don't need to work it out.
-		ctx.setLineDash([config.major_graph_linewidth, config.major_graph_linewidth * 2]);
+		ctx.strokeStyle = this.is_entirely_main_line ? config.graph_position_colour : config.graph_position_var_colour;	// Cached so we don't need to work it out.
 
 		ctx.beginPath();
-		ctx.moveTo(
-			this.draw_x_offset + (this.drawable_width / 2) - config.major_graph_linewidth,
-			this.draw_y_offset + (node.depth / graph_depth * this.drawable_height));
-		ctx.lineTo(
-			this.draw_x_offset,
-			this.draw_y_offset + (node.depth / graph_depth * this.drawable_height));
+		ctx.moveTo(0, gy);
+		ctx.lineTo(this.panel_width, gy);
 		ctx.stroke();
 
-		ctx.beginPath();
-		ctx.moveTo(
-			this.draw_x_offset + (this.drawable_width / 2) + config.major_graph_linewidth,
-			this.draw_y_offset + (node.depth / graph_depth * this.drawable_height));
-		ctx.lineTo(
-			this.draw_x_offset + this.drawable_width,
-			this.draw_y_offset + (node.depth / graph_depth * this.drawable_height));
-		ctx.stroke();
+		// Move number, with a dark outline so that it can be read against anything...
 
-		ctx.setLineDash([]);
+		let text = node.depth.toString();
+		let tx = this.draw_x_offset + this.drawable_width;
+		let ty = gy + (config.major_graph_linewidth / 2) + 3;
 
-		// Move number...
-
-		ctx.fillStyle = "#ffffffff";
 		ctx.textAlign = "right";
 		ctx.textBaseline = "top";
 		ctx.font = `${config.info_font_size}px Courier New`;
-		ctx.fillText(
-			node.depth.toString(),
-			this.draw_x_offset + this.drawable_width,
-			this.draw_y_offset + (this.drawable_height * node.depth / graph_depth) + 4
-		);
+
+		ctx.lineWidth = 3;
+		ctx.lineJoin = "round";
+		ctx.strokeStyle = "#00000090";
+		ctx.strokeText(text, tx, ty);
+
+		ctx.fillStyle = "#ffffffff";
+		ctx.fillText(text, tx, ty);
 	},
 
 	node_from_click: function(node, event) {
@@ -313,6 +492,38 @@ let grapher_prototype = {
 	},
 
 };
+
+function guide_linewidth() {				// For the midline and the guide lines.
+	return (config.minor_graph_linewidth > 0) ? config.minor_graph_linewidth : 1;
+}
+
+function guide_points(abs_score_max) {
+
+	// Which score to put the guide lines at: the biggest round number that's no more than 3/4 of the way out.
+
+	let ret = 1;
+
+	for (let n of [2, 5, 10, 20, 50, 100, 200]) {
+		if (n <= abs_score_max * 0.75) {
+			ret = n;
+		}
+	}
+
+	return ret;
+}
+
+function crisp(val, linewidth) {
+
+	// Where to draw a horizontal or vertical line that's meant to be at val, so that it's not blurred across
+	// partial pixels: lines of odd width want to be centred in the middle of a pixel, and those of even width
+	// between 2 pixels.
+
+	if (linewidth % 2 === 1) {
+		return Math.floor(val) + 0.5;
+	} else {
+		return Math.round(val);
+	}
+}
 
 
 

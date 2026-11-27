@@ -81,10 +81,14 @@ exports.defaults = {
 	"graph_type": 1,							// 1: Winrate   2: Score
 	"minor_graph_linewidth": 1,
 	"major_graph_linewidth": 2,
-	"minor_graph_colour": "#444444ff",
-	"major_graph_colour": "#4ba28bff",
-	"major_graph_var_colour": "#4b8ba2ff",
-	"midline_graph_colour": "#222222ff",
+	"graph_bg_colour": "#9b9eabff",
+	"graph_white_colour": "#e0e0e0ff",			// The area drawn where White is ahead, and its edge.
+	"graph_white_edge_colour": "#ffffffff",
+	"graph_black_colour": "#333333ff",			// Likewise for Black.
+	"graph_black_edge_colour": "#000000ff",
+	"graph_minor_colour": "#70748aff",
+	"graph_position_colour": "#e35129ff",
+	"graph_position_var_colour": "#9b59d0ff",	// Used instead of the above if we're not looking at the main line.
 	"graph_width": 192,
 	"comment_box_height": 256,
 

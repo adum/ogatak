@@ -206,10 +206,14 @@ module.exports = {
 		case "graph_type":
 		case "minor_graph_linewidth":
 		case "major_graph_linewidth":
-		case "minor_graph_colour":
-		case "major_graph_colour":
-		case "major_graph_var_colour":
-		case "midline_graph_colour":
+		case "graph_bg_colour":
+		case "graph_white_colour":
+		case "graph_white_edge_colour":
+		case "graph_black_colour":
+		case "graph_black_edge_colour":
+		case "graph_minor_colour":
+		case "graph_position_colour":
+		case "graph_position_var_colour":
 
 			grapher.draw_graph(this.node);
 			break;
