@@ -347,16 +347,6 @@ class Node {
 		return false;
 	}
 
-	safe_to_edit() {
-		if (this.children.length > 0) {
-			return false;
-		}
-		if (this.has_key("B") || this.has_key("W")) {
-			return false;
-		}
-		return true;
-	}
-
 	decompress_points_list(key) {
 
 		let need_to_act = false;
@@ -425,18 +415,30 @@ class Node {
 
 	apply_board_edit(key, point) {
 
+		// Adds or removes a stone at the point, by way of this node's AB / AW / AE properties, and returns true.
+		// But if this node can't record the edit, changes nothing and returns false, in which case the caller
+		// should make a new child node and apply the edit to that.
+		//
+		// The node may have nodes after it. Their positions change too, so they lose their cached boards and
+		// their analysis, and get new ids so that no analysis of their old positions, still on its way from the
+		// engine, gets stored in them.
+		//
+		// The node may have a move of its own. A node with both a move and AB / AW / AE stones is read by some
+		// programs with the stones placed before the move is played (so do we in get_board(), and so does KataGo;
+		// it's also how the SGF spec has such nodes converted: the setup goes in one node, the move in the next)
+		// and by others with the move played first (Sabaki). Usually it makes no difference. We only record an
+		// edit that keeps it so, for this node and for any such node after it - see is_ambiguous(). That rules
+		// out e.g. removing the stone just played, and most things that would change what the move captures.
+		//
 		// IMPORTANT: Because this changes the board, the caller should likely halt the engine and change the node id.
 
-		if (!this.get_board().in_bounds(point)) {
-			return;
+		let board = this.get_board();
+
+		if (!board.in_bounds(point)) {
+			return true;
 		}
 
-		this.decompress_points_list("AB");
-		this.decompress_points_list("AW");
-		this.decompress_points_list("AE");
-
-		let parent_state = (this.parent) ? this.parent.get_board().state_at(point) : "";
-		let current_state = this.get_board().state_at(point);
+		let current_state = board.state_at(point);
 		let desired_state;
 
 		if ((key === "AB" && current_state === "b") || (key === "AW" && current_state === "w")) {
@@ -451,17 +453,79 @@ class Node {
 			throw new Error("apply_board_edit(): bad call");
 		}
 
-		this.unset("AB", point);
-		this.unset("AW", point);
-		this.unset("AE", point);
-
-		if (desired_state !== parent_state) {
-			if (desired_state === "")  this.add_value("AE", point);
-			if (desired_state === "b") this.add_value("AB", point);
-			if (desired_state === "w") this.add_value("AW", point);
+		if (desired_state === current_state) {		// i.e. Add Empty at an empty point.
+			return true;
 		}
 
-		this.__board = null;						// We could update __board, but this way ensures consistency with our normal get_board() result.
+		let wanted_board = board.copy();
+		wanted_board.set_at(point, desired_state);
+
+		let later_nodes = descendants(this);
+
+		// The nodes that the edit could make ambiguous, i.e. those with both a move and AB / AW / AE stones - which this
+		// node may be about to become. Any that are ambiguous already (from some file) aren't our concern.
+
+		let watched = later_nodes.filter(n => has_move_and_setup(n) && !is_ambiguous(n));
+
+		if (!is_ambiguous(this)) {
+			watched.push(this);
+		}
+
+		// So that we can back out, we work on a copy of our properties, and keep the boards as they are now...
+
+		let old_props = this.props;
+		let old_later_boards = later_nodes.map(n => n.__board);
+
+		this.props = Object.create(null);
+
+		for (let k of Object.keys(old_props)) {
+			this.props[k] = Array.from(old_props[k]);
+		}
+
+		this.decompress_points_list("AB");
+		this.decompress_points_list("AW");
+		this.decompress_points_list("AE");
+
+		// Normally the point needs no value at all if it's going back to what it is in the parent, and needs one otherwise.
+		// With a move in the node that's not quite the rule, so we just try both, in that order...
+
+		for (let with_value of [false, true]) {
+
+			this.unset("AB", point);
+			this.unset("AW", point);
+			this.unset("AE", point);
+
+			if (with_value) {
+				if (desired_state === "")  this.add_value("AE", point);
+				if (desired_state === "b") this.add_value("AB", point);
+				if (desired_state === "w") this.add_value("AW", point);
+			}
+
+			this.__board = null;					// We could update __board, but this way ensures consistency with our normal get_board() result.
+
+			for (let n of later_nodes) {
+				n.__board = null;
+			}
+
+			if (same_stones(this.get_board(), wanted_board) && !watched.some(is_ambiguous)) {
+				for (let n of later_nodes) {
+					n.forget_analysis();
+					n.change_id();
+				}
+				return true;
+			}
+		}
+
+		// Neither worked, so this node can't record the edit...
+
+		this.props = old_props;
+		this.__board = board;
+
+		for (let i = 0; i < later_nodes.length; i++) {
+			later_nodes[i].__board = old_later_boards[i];
+		}
+
+		return false;
 	}
 
 	interpret_pl(s) {
@@ -658,6 +722,13 @@ class Node {
 
 			for (let s of node.all_values("W")) {
 				node.__board.play(s, "w");						// As above.
+			}
+
+			// A node with both board edits and a move is sent to the engine as a setup position (see query.js)
+			// and that has no ko, so we mustn't think there's one either...
+
+			if (node.__board.ko && (node.has_key("AE") || node.has_key("AB") || node.has_key("AW"))) {
+				node.__board.ko = null;
 			}
 
 			// Set the active player if possible (these calls return null if they can't)...
@@ -1348,6 +1419,87 @@ function forget_analysis_recursive(node) {
 			break;
 		}
 	}
+}
+
+function descendants(node) {
+
+	// Every node after the node, in all its lines.
+
+	let ret = [];
+	let todo = Array.from(node.children);
+
+	while (todo.length > 0) {
+		let n = todo.pop();
+		ret.push(n);
+		for (let child of n.children) {
+			todo.push(child);
+		}
+	}
+
+	return ret;
+}
+
+function has_move_and_setup(node) {
+	return (node.has_key("B") || node.has_key("W")) && (node.has_key("AB") || node.has_key("AW") || node.has_key("AE"));
+}
+
+function is_ambiguous(node) {
+
+	// Whether the node's position depends on which gets applied first, the node's AB / AW / AE stones or its
+	// moves, which only a node with both can do. See apply_board_edit().
+
+	if (!has_move_and_setup(node)) {
+		return false;
+	}
+
+	return !same_stones(node.get_board(), board_with_moves_first(node));
+}
+
+function board_with_moves_first(node) {
+
+	// The node's position if its moves are played before its AB / AW / AE stones are placed, which is the other
+	// way round from get_board().
+
+	let board = node.parent ? node.parent.get_board().copy() : new_board(node.width(), node.height());
+
+	for (let s of node.all_values("B")) {
+		board.play(s, "b");
+	}
+
+	for (let s of node.all_values("W")) {
+		board.play(s, "w");
+	}
+
+	for (let s of node.all_values("AE")) {
+		board.add_empty(s);
+	}
+
+	for (let s of node.all_values("AB")) {
+		board.add_black(s);
+	}
+
+	for (let s of node.all_values("AW")) {
+		board.add_white(s);
+	}
+
+	return board;
+}
+
+function same_stones(board1, board2) {
+
+	if (board1.width !== board2.width || board1.height !== board2.height) {
+		return false;
+	}
+
+	for (let x = 0; x < board1.width; x++) {
+		for (let y = 0; y < board1.height; y++) {
+			if (board1.state[x][y] !== board2.state[x][y]) {
+				return false;
+			}
+		}
+	}
+
+	return true;
 }
 
 function fix_depths_recursive(node, depth) {		// Returns the depth of the deepest node in the recurse.

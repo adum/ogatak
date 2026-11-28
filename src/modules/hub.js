@@ -1369,12 +1369,11 @@ let hub_main_props = {
 				// When user right click with Add Black or Add White, use the other colour instead.
 				key = (key === "AB") ? "AW" : "AB";
 			}
-			if (this.node.safe_to_edit()) {
+			if (this.node.apply_board_edit(key, s)) {				// The stones go in the node we're at, whatever it holds or has after it...
 				this.node.forget_analysis();
-				this.node.apply_board_edit(key, s);
 				this.node.change_id();							// Prevents the old query from updating the node. Prevents tabber from skipping its draw.
 				this.draw();
-			} else {
+			} else {											// ...except for the few edits it can't record, see apply_board_edit()
 				let node = new_node(this.node);
 				node.apply_board_edit(key, s);
 				this.set_node(node, {bless: true});
